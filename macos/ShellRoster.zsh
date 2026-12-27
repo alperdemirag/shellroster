@@ -2,6 +2,8 @@
 # ShellRoster for Codex CLI · macOS · zsh
 # Install in the current zsh session with source ./ShellRoster.zsh
 # Run codex to choose a profile. Run codex profiles help for all commands.
+# codex profiles disable and enable toggle the picker without touching profile data.
+# codex profiles uninstall restores separate folders and removes this zsh startup hook.
 #
 # Existing profile directories and the zsh startup entry are retained on upgrade.
 # Codex manages logins. ShellRoster never imports credentials into another profile.
@@ -34,6 +36,7 @@
   tmp=$(command mktemp "$HOME/.codex-menu.XXXXXXXX") || exit 1
   trap '[[ -z "$tmp" ]] || command rm -f -- "$tmp"' EXIT
   command cat > "$tmp" <<'MENU'
+# ShellRoster for Codex CLI 5.5. Managed loader target.
 # Read account labels and rate limits from Codex, keeping the source directory for each row.
 
 function _codex_hesap_satirlari {
@@ -141,7 +144,7 @@ sub fetch {
     eval {
         alarm 8;
         $pid = open2($in,$out,'codex','app-server');
-        request($in,$out,0,'initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.4'}});
+        request($in,$out,0,'initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.5'}});
         send_msg($out,{method=>'initialized'});
         my $info = request($in,$out,1,'account/read',{refreshToken=>JSON::PP::false});
         die "Incomplete response" unless exists $info->{account};
@@ -1077,7 +1080,7 @@ sub server {
             }
             die "eof";
         };
-        $rpc->('initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.4'}});
+        $rpc->('initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.5'}});
         print {$in} encode_json({method=>'initialized'}),"\n" or die "init";
         if ($mode eq 'v5') {
             $value=$fn->($rpc);
@@ -1796,7 +1799,7 @@ sub settings {
 # Diagnostics show aggregate counts, excluding account identifiers and project data.
 
 sub diagnostics {
-    print "ShellRoster 5.4    Local diagnostics\n";
+    print "ShellRoster 5.5    Local diagnostics\n";
     collect();
     my $main;
     for my $i (0..$#homes) {
@@ -2472,11 +2475,15 @@ binmode STDERR,':encoding(UTF-8)';
 umask 0077;
 $|=1;
 my ($job,@ds)=@ARGV;
+my $removing=$job eq 'uninstall';
+my $startup=$removing ? shift(@ds) : undef;
 my $home=$ENV{HOME};
 my $a="$home/.codex";
 my $base="$home/.codex-hesaplar";
 my $area="$base/ortak-v5";
 my $flag="$area/aktif";
+my $disabled="$base/disabled";
+my $disabled_text="ShellRoster menu disabled\n";
 my @core=qw(sessions archived_sessions thread-writer-locks);
 my @allowed=(@core,qw(plugins/cache skills AGENTS.md AGENTS.override.md rules));
 my %allowed=map { $_=>1 } @allowed;
@@ -2641,7 +2648,7 @@ sub title_rpc {
             }
             die "eof";
         };
-        $rpc->('initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.4'}}) or die "init";
+        $rpc->('initialize',{clientInfo=>{name=>'shellroster',title=>'ShellRoster',version=>'5.5'}}) or die "init";
         print {$in} encode_json({method=>'initialized'}),"\n" or die "init";
         $fn->($rpc);
         1;
@@ -2789,13 +2796,87 @@ sub restore {
     return if $onlytest;
     rename $record,"$store/geri-alindi.json" or stop('Cannot save the restore record.');
 }
+# Stage the exact zsh startup edit and a private backup before changing any links.
+# A customized, ambiguous or missing loader must be reviewed by its owner.
+sub prepare_removal {
+    my $rc=shift;
+    my $helper="$home/.codex-menu.zsh";
+    my $literal='source "$HOME/.codex-menu.zsh"';
+    stop('Cannot verify the zsh startup location.') unless defined($rc) && $rc=~m{\A/.*/\.zshrc\z};
+    secure_dir(dirname($rc),0);
+    my $old=small($rc);
+    my $body=small($helper);
+    stop('Cannot verify the installed helper. Nothing was removed.')
+        unless $body=~/\A# ShellRoster for Codex CLI .*\n/;
+    my @rc_stat=stat($rc);
+    stop('The startup file has additional hard links. Review it manually.') unless $rc_stat[3]==1;
+    my @refs=grep { !/^\s*#/ && index($_,'.codex-menu.zsh')>=0 } split /\n/,$old,-1;
+    stop('Expected exactly one unmodified ShellRoster loader in .zshrc. Nothing was removed.')
+        unless @refs==1 && $refs[0] eq $literal;
+    my $updated=$old;
+    $updated=~s/^\Q$literal\E(?:\n|\z)//m or stop('Could not identify the exact startup line.');
+    # Restore a missing terminal newline only when the original prefix is unchanged.
+    my $receipt="$base/zsh-startup.json";
+    if (-e $receipt || -l $receipt) {
+        require Digest::SHA;
+        my $meta=decode_json(small($receipt));
+        stop('The recorded zsh startup location differs. Check ZDOTDIR.')
+            unless ref($meta) eq 'HASH' && ($meta->{location}//'') eq Digest::SHA::sha256_hex($rc);
+        if ($updated=~/\n\z/ && $old=~/^\Q$literal\E\n?\z/m
+                && ($meta->{separator}//'') eq Digest::SHA::sha256_hex(substr($updated,0,-1))) {
+            chop $updated;
+        }
+    }
+    my $stamp=strftime('%Y%m%d-%H%M%S',localtime);
+    my ($out,$backup)=tempfile('.zshrc.bak.'.$stamp.'.XXXXXXXX',DIR=>dirname($rc),UNLINK=>0);
+    binmode $out,':raw';
+    print {$out} $old or stop('Cannot write startup backup.');
+    close $out or stop('Cannot close startup backup.');
+    stop('Startup backup verification failed.') unless small($backup) eq $old;
+    print 'zsh startup backup  ',decode('UTF-8',$backup),"\n";
+    my ($f,$swap)=tempfile('.shellroster.XXXXXXXX',DIR=>dirname($rc),UNLINK=>1);
+    binmode $f,':raw';
+    print {$f} $updated or stop('Cannot stage startup changes.');
+    close $f or stop('Cannot close the staged startup file.');
+    stop('Staged startup file did not pass verification.') unless small($swap) eq $updated;
+    chmod($rc_stat[2]&0777,$swap) or stop('Cannot preserve startup permissions.');
+    return sub {
+        stop('The installed helper or startup file changed. Recheck before retrying.')
+            unless small($rc) eq $old && small($helper) eq $body && small($swap) eq $updated;
+        my $archive="$helper.bak.$stamp.$$";
+        stop('Cannot archive the helper. The startup file is unchanged.')
+            unless link($helper,$archive);
+        rename($swap,$rc) or stop('Cannot update the zsh startup file. The loader is still in place.');
+        unlink($helper) or stop('Startup entry removed. Could not archive the active helper. Close other tabs.');
+        print 'Archived helper  ',decode('UTF-8',$archive),"\n";
+        unlink($disabled) or warn "Menu preference remains disabled. Use codex profiles enable after reinstall.\n"
+            if -e $disabled;
+        print "ShellRoster uninstalled. Profiles, sign-ins, history and backups remain on disk.\n";
+    };
+}
 secure_dir($home,0); secure_dir($a,0);
 secure_dir($base,1); secure_dir($area,1);
 stop('Invalid migration file.') if -l $flag || -l "$area/islem.lock";
 sysopen(my $gate,"$area/islem.lock",O_RDWR|O_CREAT,0600) or stop('Cannot acquire the migration lock.');
 flock($gate,(($job eq 'kontrol' || $job eq 'bak') ? LOCK_SH : LOCK_EX) | LOCK_NB) or stop('Another terminal is migrating profiles.');
+if ($job eq 'enable' || $job eq 'disable' || $removing) {
+    stop('Unexpected menu preference. No changes made.') if (-e $disabled || -l $disabled)
+        && (!plain($disabled) || small($disabled) ne $disabled_text);
+}
+if ($job eq 'disable') {
+    put($disabled,$disabled_text) unless -e $disabled;
+    print "Menu disabled. codex and codex resume now use the native CLI. Sharing is unchanged.\n";
+    print "To restore the menu, run codex profiles enable.\n";
+    exit 0;
+}
+if ($job eq 'enable') {
+    if (-e $disabled) { unlink($disabled) or stop('Cannot enable the menu.') }
+    print "Menu enabled. Run codex to choose an account.\n";
+    exit 0;
+}
 if ($job eq 'bak') {
-    print "ShellRoster 5.4    ",(-f $flag?'Sharing on':'Separate profiles'),"\n";
+    print "ShellRoster 5.5    ",(-f $flag?'Sharing on':'Separate profiles'),"\n";
+    print ((-e $disabled || -l $disabled) ? "Menu disabled\n" : "Menu enabled\n");
     print "Primary directory   ~/.codex\n";
     for my $d (@ds) {
         my $p=mark($d);
@@ -2816,18 +2897,39 @@ if ($job eq 'kontrol') {
     }
     exit 0;
 }
-for my $d ($a,@ds) { source_ok($d); busy($d) unless $job eq 'yeni' && $d eq $a }
-if ($job eq 'ayir') {
+for my $d ($a,@ds) {
+    # Removing the menu alone does not require any particular Codex settings.
+    if ($removing) { secure_dir($d,0) }
+    else { source_ok($d) }
+    busy($d) unless $job eq 'yeni' && $d eq $a;
+}
+if ($job eq 'ayir' || $removing) {
     my %known=map { mark($_)=>1 } @ds;
     opendir(my $records,$area) or stop('Cannot read migration records.');
     while (defined(my $entry=readdir $records)) {
         next unless $entry=~/^profil-\d+\.json$/;
         stop('A linked profile is missing. Restore it to its original location and try again.') unless $known{"$area/$entry"};
     }
+    # Also recover interrupted migrations whose per-profile receipts precede the flag.
+    my $shared=-e $flag;
+    stop('Invalid sharing flag. Nothing was removed.') if $shared && !plain($flag);
+    for my $d (@ds) {
+        my $record=mark($d);
+        stop('Unexpected link in the profile record.') if -l $record;
+        my $m=-e $record ? checked($d,1) : undef;
+        $shared=1 if $m;
+        for my $r (@allowed) {
+            next unless linked($d,$r);
+            stop('A shared link has no matching restore record. The startup loader is unchanged.')
+                unless $m && exists $m->{parts}{$r};
+        }
+    }
     for my $d (@ds) { restore($d,1) }
+    my $finish=$removing ? prepare_removal($startup) : undef;
     for my $d (@ds) { restore($d,0) }
     if (-e $flag) { unlink $flag or stop('Cannot clear the sharing flag.') }
-    print "Original profile folders restored. Conversations from the shared period remain in ~/.codex.\n";
+    print "Original profile folders restored. Conversations from the shared period remain in ~/.codex.\n" if $shared;
+    $finish->() if $finish;
     exit 0;
 }
 my @targets;
@@ -2911,6 +3013,19 @@ function _codex_bes_islem {
     diger+=("${p:h}")
   done
   case "$cmd" in
+    uninstall)
+      [[ -o interactive && -t 0 && -t 1 ]] || { print -u2 'Uninstall requires an interactive terminal.'; return 1; }
+      local startup="${ZDOTDIR:-$HOME}/.zshrc"
+      print 'Finish all Codex work and close each session with /exit first. Stay signed in.'
+      print 'ShellRoster will restore separate profile folders and remove its exact .zshrc loader.'
+      print 'Your sign-ins, local settings and backups stay on disk. Shared conversations remain in ~/.codex.'
+      printf 'Uninstall ShellRoster?   Y + Enter to confirm   Enter to cancel   '
+      IFS= read -r yanit || return 1
+      [[ "$yanit" == [yY] ]] || { print 'Canceled. Nothing was removed.'; return 0; }
+      _codex_bes_dizin uninstall "${startup:a}" "${diger[@]}" || return 1
+      if [[ "${functions[codex2]-}" == *'_codex_bes_ac'* ]]; then unfunction codex2; fi
+      if [[ "${functions[codex]-}" == *'_codex_menu_sec'* ]]; then unfunction codex; fi
+      return 0 ;;
     durum|tani|tanı|fark|esitle|eşitle)
       _codex_bes_dizin bak "${diger[@]}"
       return $? ;;
@@ -2987,6 +3102,20 @@ function codex {
   emulate -L zsh
   local -i _codex_history_mode=0
   local _codex_special=''
+  # Existing tabs see a removal immediately. Never recreate a deleted startup hook.
+  if [[ ! -f "$HOME/.codex-menu.zsh" ]]; then
+    if [[ "${1:-}" == profiles ]]; then
+      print -u2 'ShellRoster is no longer installed. Open a new terminal.'
+      return 1
+    fi
+    command codex "$@"
+    return $?
+  fi
+  local disabled="$HOME/.codex-hesaplar/disabled"
+  if [[ ( -e "$disabled" || -L "$disabled" ) && ( $# == 0 || "${1:-}" == resume ) ]]; then
+    command codex "$@"
+    return $?
+  fi
   # Keep the installed 5.4 command set and expose it through one public namespace.
   if [[ "${1:-}" == profiles ]]; then
     if (( $# > 2 )); then
@@ -2994,6 +3123,8 @@ function codex {
       return 2
     fi
     case "${2:-help}" in
+      disable|enable) _codex_bes_dizin "$2"; return $? ;;
+      uninstall)     _codex_bes_islem uninstall; return $? ;;
       status)        set -- durum ;;
       backup)        set -- yedek ;;
       share)         set -- birlestir ;;
@@ -3005,11 +3136,14 @@ function codex {
       sync-settings) set -- esitle ;;
       help|-h|--help)
         command cat <<'SHELLROSTER_HELP'
-ShellRoster for Codex CLI 5.4
+ShellRoster for Codex CLI 5.5
   codex                 Choose an account and start Codex here.
   codex resume          Choose an account and resume a conversation.
   codex profiles status   Check profile links and sharing status.
   codex profiles ACTION
+    disable             Use native codex and codex resume. Keep profiles and links.
+    enable              Restore the account menu in this and other tabs.
+    uninstall           Restore separate folders and remove the zsh startup loader.
     backup              Verify a local backup of conversations and databases.
     share               Review and link local history, skills and plugin files.
     unshare             Restore the original folders. Shared work stays in ~/.codex.
@@ -3108,6 +3242,10 @@ SHELLROSTER_HELP
       fi
     done
     _codex_menu_sec "${#active_homes}" "$_codex_selected" "$width" "$height" "$output" || return 0
+    if [[ ! -f "$HOME/.codex-menu.zsh" || ( ( -e "$disabled" || -L "$disabled" ) && ( $# == 0 || "${1:-}" == resume ) && -z "$_codex_special" ) ]]; then
+      print -u2 'The menu changed in another tab. Run codex again.'
+      return 1
+    fi
     _codex_preferred=${active_homes[_codex_selected]:-}
     case "$_codex_action" in
       add) _codex_hesap_ekle || true ;;
@@ -3154,29 +3292,111 @@ SHELLROSTER_HELP
 }
 unalias codex2 2>/dev/null || true
 function codex2 {
+  [[ -f "$HOME/.codex-menu.zsh" ]] || { print -u2 'ShellRoster was removed. Open a new terminal.'; return 1; }
   _codex_bes_ac "$HOME/.codex-2" "$@"
 }
 MENU
   (( $? == 0 )) || exit 1
   /bin/zsh -fn "$tmp" || exit 1
   command mkdir -p -m 700 "$HOME/.codex" || exit 1
-  stamp="$(command date '+%Y%m%d-%H%M%S').$$"
-  if [[ -f "$menu" ]] && ! command cmp -s "$menu" "$tmp"; then
-    command cp -p "$menu" "$menu.bak.$stamp" || exit 1
-    print -r -- "Previous menu backup  $menu.bak.$stamp"
-  fi
-  if [[ -f "$rc" ]] && ! command grep -Fqx "$load" "$rc"; then
-    command cp -pL "$rc" "$rc.bak.$stamp" || exit 1
-    print -r -- "zsh startup backup  $rc.bak.$stamp"
-  fi
-  command mv -f "$tmp" "$menu" || exit 1
+  # Keep upgrades and removal under the same lock. Treat .zshrc as raw bytes.
+  /usr/bin/perl - "${rc:a}" "$menu" "$tmp" "$load" <<'INSTALL' || exit 1
+use strict;
+use warnings;
+use Fcntl qw(:DEFAULT :flock);
+use File::Basename qw(dirname basename);
+use File::Temp qw(tempfile);
+use Digest::SHA qw(sha256_hex);
+use JSON::PP qw(encode_json decode_json);
+use POSIX qw(strftime);
+umask 0077;
+my ($rc,$menu,$tmp,$line)=@ARGV;
+my $root="$ENV{HOME}/.codex-hesaplar";
+my $area="$root/ortak-v5";
+for my $dir ($root,$area) {
+    mkdir($dir,0700) unless -e $dir || -l $dir;
+    die "Cannot verify the ShellRoster state directory.\n" unless -d $dir && -o $dir && !-l $dir;
+}
+my $lock="$area/islem.lock";
+die "Cannot verify the migration lock.\n" if -l $lock || (-e $lock && (!-f $lock || !-o $lock));
+sysopen(my $gate,$lock,O_RDWR|O_CREAT,0600) or die "Cannot open the migration lock.\n";
+flock($gate,LOCK_EX|LOCK_NB) or die "Another terminal is managing profiles. Try again.\n";
+my $stamp=strftime('%Y%m%d-%H%M%S',localtime);
+sub read_bytes {
+    my $file=shift;
+    die "Cannot verify a ShellRoster startup file.\n" if -l $file;
+    return '' unless -e $file;
+    die "Unexpected startup file type, ownership or size.\n" unless -f $file && -o $file && -s $file <= 4194304;
+    open my $in,'<:raw',$file or die "Cannot read a startup file.\n";
+    return do{local $/; <$in>}//'';
+}
+sub stage {
+    my ($file,$data,$save)=@_;
+    my $pattern=$save ? basename($file).".bak.$stamp.XXXXXXXX" : '.shellroster.XXXXXXXX';
+    my ($fh,$p)=tempfile($pattern,DIR=>dirname($file),UNLINK=>$save?0:1);
+    binmode $fh,':raw';
+    print {$fh} $data or die "Cannot write a startup file.\n";
+    close $fh or die "Cannot finish a startup file.\n";
+    die "Could not verify the startup copy.\n" unless read_bytes($p) eq $data;
+    return $p;
+}
+my $old=read_bytes($rc);
+my $existing=read_bytes($menu);
+my $payload=read_bytes($tmp);
+my $receipt="$root/zsh-startup.json";
+my $meta=read_bytes($receipt);
+my $location=sha256_hex($rc);
+my @refs=grep { !/^\s*#/ && index($_,'.codex-menu.zsh')>=0 } split /\n/,$old,-1;
+die "The ShellRoster loader was customized or duplicated. Review .zshrc before installing.\n"
+    if @refs>1 || (@refs && $refs[0] ne $line);
+die "The loader belongs to another startup file. Check ZDOTDIR.\n"
+    if @refs && length($meta) && (decode_json($meta)->{location}//'') ne $location;
+my ($startup,$newmeta);
+if (!@refs) {
+    die "The startup file has additional hard links. Review it manually.\n" if -e $rc && (stat($rc))[3]!=1;
+    my $sep=length($old) && $old!~/\n\z/ ? "\n" : '';
+    $startup=stage($rc,$old.$sep.$line."\n",0);
+    if (-e $rc) {
+        my $backup=stage($rc,$old,1);
+        print "zsh startup backup  $backup\n";
+        chmod((stat($rc))[2]&0777,$startup) or die "Cannot preserve startup permissions.\n";
+    }
+    $newmeta=stage($receipt,encode_json({location=>$location,separator=>$sep ? sha256_hex($old) : ''}),0);
+} elsif (!length($meta)) {
+    # 5.4 appended an extra separator. Only remove it later if the original
+    # .zshrc backup exactly verifies the bytes preceding that separator.
+    my $prefix=$old;
+    my $separator='';
+    if ($prefix=~s/\n\Q$line\E\n\z// && opendir(my $dir,dirname($rc))) {
+        while (defined(my $entry=readdir($dir))) {
+            next unless $entry=~/\A\.zshrc\.bak\.\d{8}-\d{6}\.\d+\z/;
+            my $prev=dirname($rc)."/$entry";
+            next if -l $prev || !-f $prev || !-o $prev || !-r $prev || -s $prev!=length($prefix);
+            if (read_bytes($prev) eq $prefix) { $separator=sha256_hex($prefix); last }
+        }
+    }
+    $newmeta=stage($receipt,encode_json({location=>$location,separator=>$separator}),0);
+}
+if (-f $menu && $existing ne $payload) {
+    my $backup=stage($menu,$existing,1);
+    print "Previous menu backup  $backup\n";
+}
+die "The startup files changed during installation. Try again.\n"
+    unless read_bytes($rc) eq $old && read_bytes($menu) eq $existing;
+rename($tmp,$menu) or die "Cannot install the menu.\n";
+if (defined $newmeta) {
+    rename($newmeta,$receipt) or die "Cannot save startup information.\n";
+}
+if (defined $startup) {
+    rename($startup,$rc) or die "Cannot update the zsh startup file.\n";
+}
+INSTALL
   tmp=''
-  if ! command grep -Fqx "$load" "$rc" 2>/dev/null; then
-    printf '\n%s\n' "$load" >> "$rc" || { print -u2 'Cannot update the zsh startup file.'; exit 1; }
-  fi
-  if [[ -f "$HOME/.codex-hesaplar/ortak-v5/aktif" ]]; then
-    print 'ShellRoster 5.4 is ready. Sharing is on. Run codex, then /resume to open history.'
+  if [[ -e "$HOME/.codex-hesaplar/disabled" || -L "$HOME/.codex-hesaplar/disabled" ]]; then
+    print 'ShellRoster 5.5 is ready. Menu disabled. Run codex profiles enable to restore it.'
+  elif [[ -f "$HOME/.codex-hesaplar/ortak-v5/aktif" ]]; then
+    print 'ShellRoster 5.5 is ready. Sharing is on. Run codex, then /resume to open history.'
   else
-    print 'ShellRoster 5.4 is ready. Run codex to choose an account or codex profiles help for more options.'
+    print 'ShellRoster 5.5 is ready. Run codex to choose an account or codex profiles help for more options.'
   fi
 ) && source "$HOME/.codex-menu.zsh"

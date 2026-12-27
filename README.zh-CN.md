@@ -78,7 +78,16 @@ codex profiles status
 | `codex profiles backup` | 创建并验证本地历史记录备份 |
 | `codex profiles diagnose` · `codex profiles compare` | 在支持的平台上检查本地配置文件之间的差异 |
 | `codex profiles unshare` | 恢复原有的配置目录。共享期间的历史记录保留在主配置文件中 |
+| `codex profiles disable` | 跳过账号选择菜单，直接启动已安装的 Codex CLI |
+| `codex profiles enable` | 重新启用选择菜单，无需重新安装 |
+| `codex profiles uninstall` | 恢复各自独立的配置目录，并从当前 Shell 的启动文件中移除菜单 |
 
-更新时，请先检查新版脚本，再按照所用 Shell 的安装步骤重新安装。要移除菜单，请先关闭共享。在 macOS 上，从 zsh 启动文件中删除 `source "$HOME/.codex-menu.zsh"`，然后重新打开终端。在 Windows 上，请在解压后的目录中运行 `& .\windows\ShellRoster.ps1 -Mode Remove`。这两种方式都会保留账号数据。
+**从 5.4 升级。** 使用适合当前 Shell 的 5.5 版脚本，重新执行上面的安装步骤。打开新终端，运行 `codex profiles help`，确认能看到这三条新命令。
 
-更改设置前，请阅读[各平台注意事项](docs/behavior.md)。报告问题时，请遵循[隐私检查清单](SECURITY.md)。[测试与贡献指南](CONTRIBUTING.md)
+**暂时关闭菜单。** 在终端运行 `codex profiles disable`。之后，即使打开新标签页，`codex` 和 `codex resume` 也会直接使用当前 Shell 的默认 Codex 配置。已打开的会话和共享目录保持不变。运行 `codex profiles enable` 即可恢复菜单。
+
+**卸载菜单。** 用 `/exit` 关闭所有 Codex 会话。如需备份最新的历史记录，请先运行 `codex profiles backup`。然后运行 `codex profiles uninstall`，输入 `Y` 并按回车键确认。直接按回车键可取消操作。已保存的账号、对话和备份都会保留。共享期间的对话仍保存在主配置目录中。请重新打开终端。如需再次使用 ShellRoster，请重新安装。
+
+在 Windows 上，请在每个安装过菜单的 PowerShell 宿主程序中分别卸载。如果重新安装后菜单仍处于关闭状态，请运行 `codex profiles enable`。
+
+更改设置前，请阅读[各平台注意事项](docs/behavior.md)。报告问题时，请遵循[隐私检查清单](SECURITY.md)。[测试与贡献指南](CONTRIBUTING.md) · 尚未添加许可证。

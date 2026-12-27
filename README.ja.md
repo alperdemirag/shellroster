@@ -78,7 +78,16 @@ codex profiles status
 | `codex profiles backup` | ローカル履歴のバックアップを作成して検証 |
 | `codex profiles diagnose` · `codex profiles compare` | ローカルプロファイル間の違いを確認（対応環境のみ） |
 | `codex profiles unshare` | 元のプロファイルフォルダーを復元。共有期間中の履歴はメインプロファイルに残ります |
+| `codex profiles disable` | アカウント選択メニューを無効にして、インストール済みの Codex CLI を直接起動 |
+| `codex profiles enable` | 再インストールせずにメニューを有効化 |
+| `codex profiles uninstall` | プロファイルのフォルダーを元に戻し、現在のシェルの起動ファイルからメニューを削除 |
 
-更新するには、新しいスクリプトの内容を確認し、使用中のシェルのインストール手順をもう一度実行します。メニューを削除する場合は、先に共有を解除してください。macOS では zsh の起動ファイルから `source "$HOME/.codex-menu.zsh"` を削除し、ターミナルを開き直します。Windows では ZIP を展開したフォルダーで `& .\windows\ShellRoster.ps1 -Mode Remove` を実行します。どちらの場合もアカウントのデータは残ります。
+**5.4 からの更新。** お使いのシェルに対応する 5.5 のスクリプトで上記のインストール手順をもう一度実行してください。新しいターミナルを開き、`codex profiles help` で 3 つの新しいコマンドが表示されることを確認します。
 
-設定を変更する前に[環境ごとの注意事項](docs/behavior.md)をご確認ください。問題を報告する際は[プライバシーのチェックリスト](SECURITY.md)に従ってください。[テストとコントリビューション](CONTRIBUTING.md)
+**メニューを一時的に無効にする場合**は、ターミナルで `codex profiles disable` を実行します。以降は新しいタブでも、`codex` と `codex resume` はシェルの既定の Codex 設定を使用します。実行中のセッションや共有フォルダーに変更はありません。`codex profiles enable` でメニューを再び有効にできます。
+
+**メニューを削除する場合**は、すべての Codex セッションを `/exit` で終了します。最新の履歴をバックアップするには、先に `codex profiles backup` を実行します。`codex profiles uninstall` を実行し、`Y` を入力して Enter キーを押すと確定します。Enter キーだけを押すとキャンセルできます。保存済みのアカウント、会話、バックアップは保持されます。共有期間中の会話はメインプロファイルに残ります。ターミナルを開き直してください。再び ShellRoster を使うには、もう一度インストールしてください。
+
+Windows では、メニューをインストールした PowerShell ホストごとに削除を実行してください。再インストール後もメニューが無効な場合は、`codex profiles enable` を実行してください。
+
+設定を変更する前に[環境ごとの注意事項](docs/behavior.md)をご確認ください。問題を報告する際は[プライバシーのチェックリスト](SECURITY.md)に従ってください。[テストとコントリビューション](CONTRIBUTING.md) · ライセンスはまだ追加されていません。

@@ -78,7 +78,16 @@ Ejecuta `codex` y escribe `/resume` dentro de Codex. Si falta una conversación,
 | `codex profiles backup` | Crear y verificar una copia local del historial |
 | `codex profiles diagnose` · `codex profiles compare` | Consultar las diferencias entre perfiles que admita tu plataforma |
 | `codex profiles unshare` | Restaurar las carpetas originales. El historial del periodo compartido permanece en el perfil principal |
+| `codex profiles disable` | Desactivar el selector y abrir Codex CLI directamente |
+| `codex profiles enable` | Volver a activar el selector sin reinstalarlo |
+| `codex profiles uninstall` | Restaurar las carpetas independientes y quitar el menú del archivo de inicio del intérprete actual |
 
-Para actualizar, revisa los nuevos scripts y repite la instalación. Antes de quitar el menú, desactiva el historial compartido. En macOS, elimina la línea `source "$HOME/.codex-menu.zsh"` del archivo de inicio de zsh y vuelve a abrir la terminal. En Windows, ejecuta `& .\windows\ShellRoster.ps1 -Mode Remove` desde la carpeta extraída. En ambos casos se conservan los datos de las cuentas.
+**Actualización desde la versión 5.4.** Repite los pasos de instalación anteriores con el script 5.5 para tu sistema. Abre otra terminal y verifica que `codex profiles help` muestre los tres comandos nuevos.
+
+**Desactivar el menú temporalmente.** Ejecuta `codex profiles disable` en la terminal. A partir de ese momento, `codex` y `codex resume` usan la configuración predeterminada de Codex en esa terminal, incluso en pestañas nuevas. Las sesiones activas y las carpetas compartidas se mantienen. Para volver a mostrar el selector, ejecuta `codex profiles enable`.
+
+**Quitar el menú.** Cierra todas las sesiones de Codex con `/exit`. Si quieres una copia actualizada del historial, ejecuta `codex profiles backup`. Ejecuta `codex profiles uninstall`, escribe `Y` y pulsa Intro para confirmar. Pulsa solo Intro para cancelar. Se conservan las cuentas guardadas, las conversaciones y las copias de seguridad. Las conversaciones del periodo compartido permanecen en el perfil principal. Vuelve a abrir las terminales. Para usar ShellRoster de nuevo, repite la instalación.
+
+En Windows, repite la desinstalación en cada aplicación de PowerShell donde hayas instalado el menú. Si sigue desactivado tras volver a instalarlo, ejecuta `codex profiles enable`.
 
 Consulta las [notas por plataforma](docs/behavior.md) antes de cambiar la configuración y la [lista de privacidad](SECURITY.md) antes de informar de un problema. [Pruebas y contribuciones](CONTRIBUTING.md) · Aún no se ha añadido una licencia.

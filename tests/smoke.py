@@ -3,10 +3,14 @@
 Only the Python standard library is used. Each available shell runs in a fresh
 temporary home with a private command search path. The local Codex substitute
 answers account and quota requests without an account or a network connection.
+Interactive confirmation checks use a POSIX pseudo-terminal, including for
+PowerShell. On Windows, the suite also checks refusal of redirected input.
 """
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -38,6 +42,7 @@ def fake_cli(args):
             return 1
         fixture.write_text("added", encoding="ascii")
     elif "app-server" in args:
+        (home / "queried").touch()
         name = fixture.read_text(encoding="ascii") if fixture.exists() else "out"
         for line in sys.stdin:
             query = json.loads(line)
@@ -88,7 +93,7 @@ def sandbox(home):
     else:
         # Make only the utilities used by the installer visible to child shells.
         for tool in ("basename", "cat", "chmod", "cmp", "cp", "date", "dirname", "grep",
-                     "id", "mkdir", "mktemp", "mv", "perl", "rm", "sed", "sh", "stty",
+                     "id", "mkdir", "mktemp", "mv", "perl", "readlink", "rm", "rmdir", "sed", "sh", "stty",
                      "touch", "uname", "which", "zsh"):
             exe = shutil.which(tool)
             if exe:
@@ -107,7 +112,7 @@ def sandbox(home):
     return env
 
 
-POWERSHELL = r"""
+PS_SETUP = r"""
 $ErrorActionPreference = 'Stop'
 Set-Variable -Name HOME -Value $env:SR_TEST_HOME -Scope Global -Force
 if ($HOME -ne $env:SR_TEST_HOME) { throw 'Unexpected home directory' }
@@ -123,9 +128,12 @@ function global:Get-Command {
     Microsoft.PowerShell.Core\Get-Command @PSBoundParameters
 }
 function Require($ok, $message) { if (-not $ok) { throw $message } }
+$file = $env:SR_FILE
+"""
+
+POWERSHELL = PS_SETUP + r"""
 $original = '# Existing profile' + [Environment]::NewLine
 [IO.File]::WriteAllText($profileFile, $original, [Text.Encoding]::Unicode)
-$file = $env:SR_FILE
 & $file
 $once = [IO.File]::ReadAllText($profileFile)
 & $file
@@ -192,8 +200,9 @@ def powershell(shell, home, env):
     check(account == "added" and args[-2:] == ["resume", "--all"], "Incorrect resume target")
 
 
-def zsh(shell, home, env):
-    """Drive the real zsh menu with a standard-library pseudo-terminal."""
+@contextmanager
+def terminal(argv, home, env):
+    """Provide a disposable controlling terminal for interactive commands."""
     import fcntl
     import pty
     import select
@@ -201,25 +210,11 @@ def zsh(shell, home, env):
     import struct
     import termios
 
-    env["SR_FILE"] = str(ROOT / "macos" / "ShellRoster.zsh")
-    env["SR_BIN"] = env["PATH"]
-    rc = home / ".zshrc"
-    rc.write_text("# Existing profile\n", encoding="utf-8")
-    script = r"""
-        PATH="$SR_BIN"
-        [[ "$HOME" == "$SR_TEST_HOME" && "$(whence -p codex)" == "$SR_BIN/codex" ]] || exit 1
-        source "$SR_FILE" && source "$SR_FILE" || exit 1
-        codex profiles help || exit 1
-        codex || exit 1
-        codex || exit 1
-        [[ -z "$CODEX_HOME" ]] || exit 1
-        print -r -- 'test finished'
-    """
     child, fd = pty.fork()
     if child == 0:
         try:
             os.chdir(home)
-            os.execve(shell, [shell, "-dfi", "-c", script], env)
+            os.execve(argv[0], argv, env)
         finally:
             os._exit(1)
 
@@ -228,7 +223,8 @@ def zsh(shell, home, env):
             os.write(fd, key)
         data = bytearray()
         deadline = time.monotonic() + 15
-        while marker not in data:
+        markers = marker if isinstance(marker, tuple) else (marker,)
+        while not any(part in data for part in markers):
             remaining = deadline - time.monotonic()
             if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
                 break
@@ -239,11 +235,48 @@ def zsh(shell, home, env):
             if not chunk:
                 break
             data.extend(chunk)
-        check(marker in data, f"Missing terminal frame after {key!r}: {bytes(data[-500:])!r}")
+            # PowerShell can query the cursor position when reading a line.
+            while b"\x1b[6n" in data:
+                data = data.replace(b"\x1b[6n", b"", 1)
+                os.write(fd, b"\x1b[20;1R")
+        check(any(part in data for part in markers),
+              f"Missing terminal frame after {key!r}: {bytes(data[-500:])!r}")
         return data.decode("utf-8", errors="replace")
 
     try:
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 110, 0, 0))
+        yield frame
+    finally:
+        os.close(fd)
+        if not os.waitpid(child, os.WNOHANG)[0]:
+            try:
+                os.kill(child, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(child, 0)
+
+
+ZSH_SETUP = r"""
+    PATH="$SR_BIN"
+    [[ "$HOME" == "$SR_TEST_HOME" && "$(whence -p codex)" == "$SR_BIN/codex" ]] || exit 1
+"""
+
+
+def zsh(shell, home, env):
+    """Drive the actual zsh picker in a terminal."""
+    env["SR_FILE"] = str(ROOT / "macos" / "ShellRoster.zsh")
+    env["SR_BIN"] = env["PATH"]
+    rc = home / ".zshrc"
+    rc.write_text("# Existing profile\n", encoding="utf-8")
+    script = ZSH_SETUP + r"""
+        source "$SR_FILE" && source "$SR_FILE" || exit 1
+        codex profiles help || exit 1
+        codex || exit 1
+        codex || exit 1
+        [[ -z "$CODEX_HOME" ]] || exit 1
+        print -r -- 'test finished'
+    """
+    with terminal([shell, "-dfi", "-c", script], home, env) as frame:
         enter, escape, up, down = b"\r", b"\x1b", b"\x1b[A", b"\x1b[B"
         first = frame()
         check("first@example.com" in first and "second@example.com" in first, "Initial accounts")
@@ -280,19 +313,125 @@ def zsh(shell, home, env):
         frame(enter, b"test finished")
         account, args = json.loads((home / "launches").read_text(encoding="utf-8"))
         check(account == "added" and "resume" in args and "--all" in args, "Incorrect resume target")
-    finally:
-        os.close(fd)
-        if not os.waitpid(child, os.WNOHANG)[0]:
-            try:
-                os.kill(child, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            os.waitpid(child, 0)
+
+
+def lifecycle(shell, home, env, ps):
+    """Check pause, restart, recovery and removal in disposable shell sessions."""
+    env["SR_FILE"] = str(ROOT / ("windows/ShellRoster.ps1" if ps else "macos/ShellRoster.zsh"))
+    env["SR_BIN"] = env["PATH"]
+    profile = home / ("test-profile.ps1" if ps else ".zshrc")
+    other = home / "other-profile.ps1"
+    primary, secondary = home / ".codex", home / ".codex-2"
+    profile.write_text("# Before installation\n", encoding="ascii")
+    for d in (primary, secondary):
+        (d / "skills").mkdir()
+        (d / "skills" / "original").write_text(d.name, encoding="ascii")
+        (d / "history.jsonl").write_text("{}\n", encoding="ascii")
+    interactive = os.name == "posix"
+
+    def run(commands, *, install=False, reply=None, redirected=False, menu=False):
+        # Start a new shell for each step to catch in-memory-only state changes.
+        if ps:
+            runner = home / "lifecycle.ps1"
+            bootstrap = "& $file" if install else ". $profileFile"
+            body = PS_SETUP + bootstrap + "\n" + commands + "\nWrite-Host 'test finished'"
+            runner.write_text(body, encoding="utf-8-sig")
+            argv = [shell, "-NoLogo", "-NoProfile", "-File", str(runner)]
+        else:
+            bootstrap = 'source "$SR_FILE"' if install else 'source "$HOME/.zshrc"'
+            body = ZSH_SETUP + bootstrap + " || exit 1\n" + commands + "\nprint 'test finished'"
+            argv = [shell, "-dfi", "-c", body]
+        if not interactive or redirected:
+            result = subprocess.run(argv, cwd=home, env=env, capture_output=True,
+                                    input=b"Y\n" if redirected else b"", timeout=30)
+            if not redirected:
+                result.check_returncode()
+            return result.stdout.decode("utf-8", errors="replace")
+        with terminal(argv, home, env) as frame:
+            if menu:
+                output = frame(marker=b"Esc")
+                check("first@example.com" in output, "Re-enabled picker missing")
+                return output + frame(b"\x1b", b"test finished")
+            if reply is None:
+                return frame(marker=b"test finished")
+            marker = b"[Enter] Cancel" if ps else b"Enter to cancel"
+            output = frame(marker=(marker, b"test finished"))
+            if "test finished" in output:
+                check("restore blocked" in output, "Confirmation was skipped")
+                return output
+            output += frame(reply + b"\r", b"test finished")
+            check(output.count(marker.decode()) == 1, "Expected one confirmation")
+            return output
+
+    run("codex profiles disable", install=True)
+    with profile.open("a", encoding="ascii") as f:
+        f.write("# After installation\n")
+    installed = profile.read_bytes()
+    if ps:
+        other.write_bytes(installed)
+    result = run("codex profiles status\ncodex\ncodex resume --all")
+    check(re.search(r"(?:menu|picker)\s+disabled", result, re.I), "Missing paused status")
+    launches = home / "launches"
+    calls = [json.loads(line) for line in launches.read_text(encoding="utf-8").splitlines()]
+    check(calls == [["first", []], ["first", ["resume", "--all"]]], "Native arguments changed")
+    check(not (home / "queried").exists(), "Disabled picker queried the account")
+    run("codex profiles enable")
+    check(re.search(r"(?:menu|picker)\s+enabled", run("codex profiles status"), re.I),
+          "Re-enabled state did not persist")
+    run("codex profiles uninstall", redirected=True)
+    check(profile.read_bytes() == installed, "Redirected confirmation removed the loader")
+    if not interactive:
+        print("SKIP interactive confirmations (no POSIX pseudo-terminal)")
+        return
+    run("codex profiles uninstall", reply=b"")
+    check(profile.read_bytes() == installed, "Blank confirmation removed the loader")
+    run("codex", menu=True)
+
+    # Keep the test self-contained. The optional Windows helper needs Python 3.11+.
+    shared = not ps or sys.version_info >= (3, 11)
+    if shared:
+        run("codex profiles share", reply=b"Y")
+        check((primary / "skills").samefile(secondary / "skills"), "Sharing not established")
+        run("codex profiles disable")
+        check(re.search(r"(?:menu|picker)\s+disabled", run("codex profiles status"), re.I),
+              "Missing paused status while sharing")
+        run("codex profiles uninstall", reply=b"")
+        check(profile.read_bytes() == installed, "Canceled shared uninstall removed the loader")
+        check((primary / "skills").samefile(secondary / "skills"), "Cancel changed sharing")
+        # An active writer must prevent both detaching and removal of the loader.
+        import fcntl
+        with (primary / "thread-writer-locks" / "abc.lock").open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            attempt = ("try { codex profiles uninstall } catch { Write-Host 'restore blocked' }"
+                       if ps else "codex profiles uninstall || print 'restore blocked'")
+            blocked = run(attempt, reply=b"Y")
+            check("restore blocked" in blocked, "Open conversation did not prevent removal")
+        check(profile.read_bytes() == installed, "Failed restore removed the loader")
+        check((primary / "skills").samefile(secondary / "skills"), "Failed restore changed sharing")
+
+    unloaded = (r"Require (-not (Test-Path Function:\codex)) 'Active wrapper was not removed'"
+                if ps else "(( ! ${+functions[codex]} && ! ${+functions[codex2]} )) || exit 1")
+    run("codex profiles uninstall\n" + unloaded, reply=b"Y")
+    remaining = [s for s in profile.read_text(encoding="ascii").splitlines() if s.strip()]
+    check(remaining == ["# Before installation", "# After installation"], "Startup lines changed")
+    if ps:
+        check(other.read_bytes() == installed, "Another shell profile changed")
+        result = run("$PROFILE.CurrentUserCurrentHost = Join-Path $HOME 'other-profile.ps1'\n"
+                     ". $PROFILE.CurrentUserCurrentHost\ncodex profiles status")
+        check("ShellRoster" in result, "Other PowerShell host lost its menu")
+    for d, name in ((primary, "first"), (secondary, "second")):
+        check((d / "fixture").read_text(encoding="ascii") == name, "Account changed")
+        check((d / "history.jsonl").read_text(encoding="ascii") == "{}\n", "History changed")
+        check((d / "skills" / "original").read_text(encoding="ascii") == d.name,
+              "Original skills not restored")
 
 
 def main():
+    ps = shutil.which("pwsh")
+    if not ps and os.name == "nt":
+        ps = shutil.which("powershell.exe")
     cases = [
-        ("PowerShell", shutil.which("pwsh") or shutil.which("powershell.exe"), powershell),
+        ("PowerShell", ps, powershell),
         ("zsh", shutil.which("zsh") if os.name == "posix" else None, zsh),
     ]
     passed = 0
@@ -303,6 +442,9 @@ def main():
         with tempfile.TemporaryDirectory(prefix="shellroster smoke ") as folder:
             home = Path(folder).resolve()
             test(str(Path(exe).resolve()), home, sandbox(home))
+        with tempfile.TemporaryDirectory(prefix="shellroster lifecycle ") as folder:
+            home = Path(folder).resolve()
+            lifecycle(str(Path(exe).resolve()), home, sandbox(home), test is powershell)
         passed += 1
         print(f"PASS {label}")
     if not passed:

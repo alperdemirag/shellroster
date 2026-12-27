@@ -1,9 +1,12 @@
 ﻿#requires -Version 5.1
 <#
-  ShellRoster for Codex CLI 5.4 • Windows PowerShell 5.1 and PowerShell 7
+  ShellRoster for Codex CLI 5.5 • Windows PowerShell 5.1 and PowerShell 7
   Run .\ShellRoster.ps1 to install in your current PowerShell profile.
   Run .\ShellRoster.ps1 -Mode Check to test, -Mode Menu for a single session,
-  or -Mode Remove to remove the profile entry and keep your local data.
+  or -Mode Remove to remove the profile entry after turning off sharing.
+  codex profiles disable and enable toggle the automatic picker.
+  codex profiles uninstall restores shared folders and removes this host's
+  loader after confirmation. Accounts, backups, and local history remain.
 
   This menu uses Windows Codex CLI. It leaves macOS and WSL profiles alone.
   Codex supplies the email and quota for each profile. ShellRoster does not
@@ -27,6 +30,8 @@ $ErrorActionPreference = 'Stop'
 $script:rootDir = Join-Path $HOME '.codex-hesaplar\powershell'
 $script:menuFile = Join-Path $script:rootDir 'Codex-Hesap.ps1'
 $script:stateFile = Join-Path $script:rootDir 'ortak-v5.json'
+$script:disabledFile = Join-Path $script:rootDir 'disabled'
+$script:disabledText = 'ShellRoster picker disabled v1'
 $script:orderFile = Join-Path $script:rootDir 'sira.txt'
 $script:profileFile = $PROFILE.CurrentUserCurrentHost
 $script:loader = 'if (Test-Path -LiteralPath "$HOME\.codex-hesaplar\powershell\Codex-Hesap.ps1") { & "$HOME\.codex-hesaplar\powershell\Codex-Hesap.ps1" -Mode Load } # Codex-Hesap-PS-v1'
@@ -65,6 +70,9 @@ function Enable-CodexSelector {
                 'compare' = 'fark'
                 'sync-settings' = 'esitle'
                 'help' = 'yardim'
+                'disable' = 'disable'
+                'enable' = 'enable'
+                'uninstall' = 'uninstall'
             }
             $verb = 'help'
             if ($launch.Count -gt 1) { $verb = [string]$launch[1] }
@@ -72,6 +80,10 @@ function Enable-CodexSelector {
                 throw 'Unknown ShellRoster command or extra arguments. Run codex profiles help.'
             }
             $cmd = $routes[$verb]
+            if ($cmd -in 'disable','enable','uninstall') {
+                & $launcher -Mode Task -LaunchArgs @($cmd)
+                return
+            }
             $launch = @($cmd)
         }
         # Keep the original Turkish commands for existing installations.
@@ -81,6 +93,11 @@ function Enable-CodexSelector {
             return
         }
         $isMenu = ($launch.Count -eq 0 -or $cmd -eq 'resume' -or ($launch.Count -eq 1 -and $cmd -in 'ortak','sade'))
+        # Read the marker on every invocation, including in tabs open during the toggle.
+        if ($isMenu -and $cmd -notin 'ortak','sade' -and
+            [IO.File]::Exists((Join-Path $HOME '.codex-hesaplar\powershell\disabled'))) {
+            $isMenu = $false
+        }
         if ($isMenu -and -not $MyInvocation.ExpectingInput -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected) {
             & $launcher -Mode Menu -LaunchArgs $launch
             return
@@ -122,7 +139,7 @@ function Save-CodexFile([string] $FilePath, [byte[]] $Bytes, [switch] $Backup) {
     }
 }
 
-function Set-CodexProfileEntry([bool] $Add) {
+function Set-CodexProfileEntry([bool] $Add, [switch] $Probe) {
     $fileName = $script:profileFile
     if (-not $fileName) { throw 'PowerShell could not locate your profile file.' }
     $encoding = [Text.Encoding]::ASCII
@@ -140,17 +157,32 @@ function Set-CodexProfileEntry([bool] $Add) {
         $content = $encoding.GetString($bytes)
     }
     $pattern = '(?m)^' + [Regex]::Escape($script:loader) + '(?:\r?\n|\z)'
-    if ($Add -eq [Regex]::IsMatch($content, $pattern)) { return }
+    # Stop before touching any links if a partial or edited loader would survive.
+    # Multiple exact copies are safe to remove in a single backed-up write.
+    $remaining = [Regex]::Replace($content, $pattern, '')
+    if ($remaining -match 'Codex-Hesap-PS-v1' -or
+        $remaining -match '(?im)^(?![ \t]*#)[^\r\n]*\.codex-hesaplar[\\/]powershell[\\/]Codex-Hesap\.ps1') {
+        throw 'The ShellRoster loader was customized. Check your PowerShell profile before continuing. No loader line was changed.'
+    }
+    if ($Add -eq [Regex]::IsMatch($content, $pattern)) {
+        if ($Probe) { return $false }
+        return
+    }
+    if ([IO.File]::Exists($fileName) -and
+        ([IO.File]::GetAttributes($fileName) -band ([IO.FileAttributes]::ReadOnly -bor [IO.FileAttributes]::ReparsePoint))) {
+        throw 'Cannot safely edit a linked or read-only PowerShell profile. The file was left untouched.'
+    }
     if ($content -match '# SIG # Begin signature block') {
         throw 'Your signed PowerShell profile was left unchanged. Use -Mode Menu for a single session.'
     }
+    if ($Probe) { return $true }
     if ($Add) {
         if ($content -and -not $content.EndsWith([Environment]::NewLine) -and -not $content.EndsWith([string][char]10)) {
             $content += [Environment]::NewLine
         }
         $content += $script:loader + [Environment]::NewLine
     } else {
-        $content = [Regex]::Replace($content, $pattern, '')
+        $content = $remaining
     }
     Save-CodexFile -FilePath $fileName -Bytes ($encoding.GetBytes($content)) -Backup
 }
@@ -160,17 +192,89 @@ if ($Mode -eq 'Load') {
     return
 }
 
-if ($Mode -eq 'Remove') {
-    if ([IO.File]::Exists($script:stateFile)) { throw 'Restore the original profile folders first with codex profiles unshare.' }
-    Set-CodexProfileEntry $false
-    $fn = Get-Item -LiteralPath 'Function:\codex' -ErrorAction SilentlyContinue
-    if ($fn -and $fn.Definition -match 'Codex-Hesap-PS-v1') {
-        Remove-Item -LiteralPath 'Function:\codex' -ErrorAction SilentlyContinue
+function Set-ShellRosterPicker([bool] $Disable) {
+    # Sharing and sign-in state are intentionally independent of the picker.
+    $gate = Get-CodexGate $false
+    try {
+        $lock = Get-CodexChangeLock
+        try {
+            $path = $script:disabledFile
+            if ([IO.File]::Exists($path)) {
+                if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -or
+                    [IO.File]::ReadAllText($path) -cne $script:disabledText) {
+                    throw 'Unexpected picker state file. It was left untouched.'
+                }
+                if (-not $Disable) { [IO.File]::Delete($path) }
+            } elseif ([IO.Directory]::Exists($path)) {
+                throw 'A directory is blocking the picker state file.'
+            } elseif ($Disable) {
+                Save-CodexFile -FilePath $path -Bytes ([Text.Encoding]::ASCII.GetBytes($script:disabledText))
+            }
+        } finally { $lock.Dispose() }
+    } finally { $gate.Dispose() }
+
+    if ($Disable) {
+        Write-Host 'Automatic picker   disabled'
+        Write-Host 'codex and codex resume now open the installed CLI directly. Sharing links remain in place.'
+        Write-Host 'Run codex profiles enable to restore the picker.'
+    } else {
+        Write-Host 'Automatic picker   enabled'
+        Write-Host 'Run codex to choose a profile.'
     }
-    Write-Host 'Removed the loader from this PowerShell profile. Existing accounts and files were kept. Reopen any other tabs.'
-    return
 }
-$script:cli = Resolve-CodexApplication
+
+function Remove-ShellRoster([switch] $Interactive) {
+    if ($Interactive -and ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected)) {
+        throw 'Run codex profiles uninstall in an interactive PowerShell tab.'
+    }
+    $gate = Get-CodexGate $true
+    try {
+        $fn = Get-Item -LiteralPath 'Function:\codex' -ErrorAction SilentlyContinue
+        $owned = $fn -and $fn.Definition -cmatch '(?m)^[ \t]*# Codex-Hesap-PS-v1[ \t]*\r?$' -and
+            $fn.Definition.Contains('.codex-hesaplar\powershell\Codex-Hesap.ps1')
+        $registered = Set-CodexProfileEntry $false -Probe
+        if (-not $registered -and -not $owned) {
+            Write-Host 'No ShellRoster loader found for this PowerShell host.'
+            return
+        }
+        $shared = [IO.File]::Exists($script:stateFile)
+        if ([IO.Directory]::Exists($script:stateFile)) {
+            throw 'Unexpected sharing state directory. The loader was left untouched.'
+        }
+        if ($shared -and -not $registered) {
+            throw 'The ShellRoster loader is missing from this profile. Sharing was left unchanged.'
+        }
+        if ($shared -and -not $Interactive) {
+            throw 'Sharing is active. Run codex profiles uninstall or codex profiles unshare first.'
+        }
+        if ($Interactive) {
+            Write-Host 'Finish all Codex sessions with /exit before continuing.'
+            Write-Host ('Remove ShellRoster from this PowerShell profile   ' + $script:profileFile)
+            Write-Host 'Accounts, history, backups, and the helper for other PowerShell hosts will stay on disk.'
+            if ($shared) {
+                # The helper asks for the only confirmation after checking the restore plan.
+                # An interrupted link operation can be recovered without a working Codex CLI.
+                $script:cli = '-'
+                Invoke-CodexSupport -Task 'uninstall'
+                if ($LASTEXITCODE -ne 0 -or [IO.File]::Exists($script:stateFile)) { return }
+            } else {
+                $answer = Read-Host 'Uninstall ShellRoster?  [Y] Confirm   [Enter] Cancel'
+                if (([string]$answer).Trim() -ine 'Y') {
+                    Write-Host 'No changes made.'
+                    return
+                }
+            }
+        }
+        if ($registered) {
+            Set-CodexProfileEntry $false
+            if (Set-CodexProfileEntry $false -Probe) { throw 'The PowerShell loader could not be removed.' }
+        }
+        if ($owned) {
+            Remove-Item -LiteralPath 'Function:\codex' -ErrorAction Stop
+        }
+        Write-Host 'ShellRoster removed from this PowerShell host. Reopen other tabs to unload their existing functions.'
+    } finally { $gate.Dispose() }
+}
 
 function Get-CodexDefaultPath {
     if ([string]::IsNullOrWhiteSpace($env:CODEX_HOME)) { return (Join-Path $HOME '.codex') }
@@ -312,7 +416,7 @@ function Get-CodexLimits($Data) {
 }
 
 # Only fixed JSON-RPC requests for account status and quota are sent.
-$script:hello = '{"id":0,"method":"initialize","params":{"clientInfo":{"name":"shellroster_ps","title":"PowerShell","version":"5.4.0"}}}'
+$script:hello = '{"id":0,"method":"initialize","params":{"clientInfo":{"name":"shellroster_ps","title":"PowerShell","version":"5.5.0"}}}'
 $script:initialized = '{"method":"initialized"}'
 $script:readAccount = '{"id":1,"method":"account/read","params":{"refreshToken":false}}'
 $script:readQuota = '{"id":2,"method":"account/rateLimits/read"}'
@@ -893,7 +997,7 @@ function Invoke-CodexSupport([string] $Task, [string] $Folder = '', [string[]] $
     if (-not $python) { throw 'Windows Python 3.11 or newer is required. Check it in PowerShell with py -3 --version.' }
     $support = Get-CodexSupportText
     $utf8 = New-Object System.Text.UTF8Encoding($false)
-    $supportFile = Join-Path $script:rootDir 'ortak-5.4.py'
+    $supportFile = Join-Path $script:rootDir 'ortak-5.5.py'
     if (-not [IO.File]::Exists($supportFile) -or [IO.File]::ReadAllText($supportFile,$utf8) -cne $support) {
         try { Save-CodexFile -FilePath $supportFile -Bytes ($utf8.GetBytes($support)) }
         catch [IO.IOException] {
@@ -942,8 +1046,12 @@ function Invoke-CodexTask([string]$Task) {
     $exclusive = $Task -in 'birlestir','ayir','esitle'
     $gate = Get-CodexGate $exclusive
     try {
+        if ($Task -eq 'durum') {
+            if ([IO.File]::Exists($script:disabledFile)) { Write-Host 'Automatic picker   disabled' }
+            else { Write-Host 'Automatic picker   enabled' }
+        }
         if ($Task -eq 'durum' -and -not [IO.File]::Exists($script:stateFile)) {
-            Write-Host 'ShellRoster for Codex CLI 5.4    Separate profiles'
+            Write-Host 'ShellRoster for Codex CLI 5.5    Separate profiles'
             Write-Host ('Profile folders   ' + @(Get-CodexFolders).Count)
             Write-Host ('Time zone   ' + $script:localZone.Id)
             Write-Host 'Sharing is optional. To enable it, sign in to two accounts and run codex profiles share.'
@@ -1270,7 +1378,7 @@ def _hp_rpc(cli, config, folder=None):
                     raise RuntimeError('Codex could not complete the history request.')
                 return reply['result']
     try:
-        rpc('initialize', {'clientInfo': {'name':'shellroster_ps','version':'5.4'}})
+        rpc('initialize', {'clientInfo': {'name':'shellroster_ps','version':'5.5'}})
         proc.stdin.write(b'{"method":"initialized"}\n')
         proc.stdin.flush()
         yield rpc
@@ -1991,7 +2099,7 @@ def review(folders,state,task):
     main=folders['main']
     source=cfg(main) if main.is_dir() else {}
     observed=choices(source)
-    print('ShellRoster for Codex CLI 5.4   ', 'Sharing enabled' if state['ready'] else 'Separate profiles')
+    print('ShellRoster for Codex CLI 5.5   ', 'Sharing enabled' if state['ready'] else 'Separate profiles')
     if state['ready']:
         print('Main folder  ',main)
         print('Permission sharing   '+('off' if not state.get('policy') else
@@ -2056,11 +2164,15 @@ def main_entry(argv):
         plain(d,missing=(k=='main'))
     path=root/'ortak-v5.json'
     state=load_state(path,folders)
-    cli=resolve_cli(app)
-    if task=='ayir':
+    if task in ('ayir','uninstall'):
         if not path.exists(): print('Profiles are already separate.'); return 0
         idle(main)
-        if confirm('Close all Codex sessions with /exit. Shared conversations will remain in the main profile. Restore the original folders?'):
+        detach_plan(folders,state)
+        prompt=('Restore original folders and uninstall ShellRoster from this host?' if task=='uninstall' else
+                'Close all Codex sessions with /exit. Restore the original folders?')
+        print('Conversations from the shared period will remain in the main profile.')
+        if confirm(prompt):
+            idle(main)
             separate(root,folders,state,path)
         return 0
     if path.exists(): validate(state,folders)
@@ -2068,6 +2180,7 @@ def main_entry(argv):
     elif task=='yedek': snapshot(root,folders,state['members'])
     elif task in ('birlestir','add'):
         require(len(folders)>1 and main.is_dir(),'Sign in to your main Windows account, then add a second account in the menu.')
+        cli=resolve_cli(app)
         cli_help(cli)
         targets=[k for k in folders if k!='main' and k not in state['members'] and (task!='add' or k==selected)]
         merge(cli,root,folders,state,path,targets,task=='add')
@@ -2095,7 +2208,7 @@ def main_entry(argv):
     elif task=='run':
         require(state['ready'] and (selected=='main' or selected in state['members']),
            'This profile is not linked yet. Close running sessions, then run codex profiles share.')
-        return start_selected(cli,main,folders[selected],state,rest[2*n:])
+        return start_selected(resolve_cli(app),main,folders[selected],state,rest[2*n:])
     else: raise Problem('Unknown operation. Run codex profiles help.')
     return 0
 
@@ -2149,12 +2262,19 @@ function Test-CodexSelector {
     }
 }
 
+if ($Mode -eq 'Remove') {
+    Remove-ShellRoster
+    return
+}
 $script:localZone = Get-CodexTimeZone
 if ($Mode -eq 'Task') {
     $operation = ([string]$LaunchArgs[0]).ToLowerInvariant().Replace('ş','s').Replace('ı','i')
+    if ($operation -eq 'disable') { Set-ShellRosterPicker $true; return }
+    if ($operation -eq 'enable') { Set-ShellRosterPicker $false; return }
+    if ($operation -eq 'uninstall') { Remove-ShellRoster -Interactive; return }
     if ($operation -eq 'yardim') {
         Write-Host @'
-ShellRoster for Codex CLI 5.4   •   Windows PowerShell
+ShellRoster for Codex CLI 5.5   •   Windows PowerShell
 
   codex                 Choose an account with ↑↓. Press Enter to open or Esc to exit.
   E / S / R             Add account, reorder, or refresh. Press Enter to confirm.
@@ -2162,7 +2282,10 @@ ShellRoster for Codex CLI 5.4   •   Windows PowerShell
   O + Enter             Browse shared conversations when sharing is enabled.
   codex resume --all    Choose a profile, then open history. A thread ID also works.
 
-  codex profiles status          Show local profiles and sharing status.
+  codex profiles status          Show the picker, profiles and sharing status.
+  codex profiles disable         Skip the automatic picker. Keep sharing links intact.
+  codex profiles enable          Restore the picker in all ShellRoster tabs.
+  codex profiles uninstall       Restore shared folders and remove this host's loader after confirmation.
   codex profiles diagnose        Count local session files and plugin preferences.
   codex profiles compare         Compare settings with the main profile.
   codex profiles backup          Back up and verify local history and SQLite data.
@@ -2177,9 +2300,15 @@ Backups, diagnostics, and sharing need Windows Python 3.11 or later.
 Use /exit to stay signed in. /logout may affect other tabs using this profile.
 The Windows menu leaves WSL and macOS profiles separate.
 '@
-    } else { Invoke-CodexTask $operation }
+    } else {
+        # Local status and unlinking remain available after the CLI is removed.
+        if ($operation -in 'durum','ayir') { $script:cli = '-' }
+        else { $script:cli = Resolve-CodexApplication }
+        Invoke-CodexTask $operation
+    }
     return
 }
+$script:cli = Resolve-CodexApplication
 if ($Mode -eq 'Menu') {
     Start-CodexPicker -LaunchArgs $LaunchArgs
     return
@@ -2201,6 +2330,10 @@ if ((Get-Alias -Name codex -ErrorAction SilentlyContinue) -or
 Save-CodexFile -FilePath $script:menuFile -Bytes ([IO.File]::ReadAllBytes($PSCommandPath)) -Backup
 Set-CodexProfileEntry $true
 Enable-CodexSelector
-Write-Host 'ShellRoster for Codex CLI 5.4 is ready. Run codex in this tab or open another PowerShell tab.' -ForegroundColor Green
+if ([IO.File]::Exists($script:disabledFile)) {
+    Write-Host 'ShellRoster for Codex CLI 5.5 is installed. The automatic picker remains disabled. Run codex profiles enable to restore it.'
+} else {
+    Write-Host 'ShellRoster for Codex CLI 5.5 is ready. Run codex in this tab or open another PowerShell tab.' -ForegroundColor Green
+}
 Write-Host ('Profile  ' + $script:profileFile)
 Write-Host 'Run codex profiles help for commands. Sharing requires separate confirmation.'

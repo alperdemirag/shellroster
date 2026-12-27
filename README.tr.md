@@ -78,7 +78,16 @@ codex profiles status
 | `codex profiles backup` | Yerel konuşma yedeği oluşturur ve kontrol eder |
 | `codex profiles diagnose` · `codex profiles compare` | Desteklenen profil farklarını gösterir |
 | `codex profiles unshare` | Özgün profil klasörlerini geri getirir. Ortak dönemdeki konuşmalar ana profilde kalır |
+| `codex profiles disable` | Hesap menüsünü kapatır ve kurulu Codex CLI’ı doğrudan açar |
+| `codex profiles enable` | Yeniden kurulum gerektirmeden menüyü açar |
+| `codex profiles uninstall` | Profil klasörlerini ayırır ve menüyü bu kabuğun başlangıç dosyasından kaldırır |
 
-Güncellemek için yeni dosyaları incele ve kendi platformunun kurulum adımlarını tekrarla. Menüyü kaldırmadan önce ortak çalışmayı kapat. Mac’te zsh başlangıç dosyandaki `source "$HOME/.codex-menu.zsh"` satırını silip yeni terminal aç. Windows’ta arşivi açtığın klasörde `& .\windows\ShellRoster.ps1 -Mode Remove` çalıştır. İki işlem de hesap verilerini korur.
+**5.4’ten güncelleme.** Yukarıdaki kurulum adımlarını kullandığın platformun 5.5 dosyasıyla tekrarla. Yeni bir terminal aç ve `codex profiles help` çıktısında üç yeni komutun da göründüğünü kontrol et.
+
+**Menüyü geçici olarak kapatmak için** terminalde `codex profiles disable` çalıştır. Bundan sonra yeni sekmelerde de `codex` ve `codex resume` doğrudan terminalin varsayılan Codex ayarlarını kullanır. Açık oturumlar ve ortak klasörler değişmez. Menüyü geri getirmek için `codex profiles enable` çalıştır.
+
+**Menüyü kaldırmak için** açık Codex oturumlarını `/exit` ile kapat. Güncel bir geçmiş yedeği almak istersen `codex profiles backup` çalıştır. Ardından `codex profiles uninstall` yaz. Onaylamak için `Y` yazıp Enter’a bas. Sadece Enter’a basarsan işlem iptal edilir. Kayıtlı hesapların, konuşmaların ve yedeklerin korunur. Ortak dönemdeki konuşmalar ana profilde kalır. Terminallerini yeniden aç. ShellRoster’ı tekrar kullanmak için kurulum adımlarını tekrarla.
+
+Windows’ta menüyü kurduğun her PowerShell uygulamasında kaldırma işlemini tekrarla. Yeniden kurduğunda menü hâlâ kapalıysa `codex profiles enable` çalıştır.
 
 Ayarları değiştirmeden önce [platform notlarını](docs/behavior.md) incele. Hata bildirirken [gizlilik kontrol listesini](SECURITY.md) kullan. [Testler ve katkılar](CONTRIBUTING.md) · Henüz lisans eklenmedi.

@@ -78,7 +78,16 @@ Run `codex` and use `/resume` inside Codex. Check the folder and archive filters
 | `codex profiles backup` | Create and check a local history backup |
 | `codex profiles diagnose` · `codex profiles compare` | Inspect local profile differences where supported |
 | `codex profiles unshare` | Restore the previous profile folders. Shared-period history stays in the main profile |
+| `codex profiles disable` | Skip the picker and launch the installed Codex CLI directly |
+| `codex profiles enable` | Bring the picker back without reinstalling |
+| `codex profiles uninstall` | Restore separate profile folders and remove the menu from this shell’s startup file |
 
-To update, review the new scripts and repeat the installation for your shell. To remove the menu, disable sharing first. On macOS, remove `source "$HOME/.codex-menu.zsh"` from your zsh startup file and reopen your terminal. On Windows, run `& .\windows\ShellRoster.ps1 -Mode Remove` from the extracted folder. Both leave account data in place.
+**Upgrading from 5.4?** Repeat the installation above with the 5.5 script for your shell. Open a new terminal and check that `codex profiles help` lists all three new commands.
+
+**Pause the menu.** Run `codex profiles disable` in your terminal. Future `codex` and `codex resume` commands use the shell’s default Codex environment, even in new tabs. Existing sessions and shared folders stay as they are. Run `codex profiles enable` to bring the picker back.
+
+**Remove the menu.** Close Codex sessions with `/exit`. For a fresh history backup, run `codex profiles backup`. Run `codex profiles uninstall` and confirm with `Y` and Enter. Enter alone cancels. The command keeps saved accounts, conversations and backups. Shared conversations stay in the main profile. Reopen your terminals. To use ShellRoster again, repeat the installation.
+
+On Windows, repeat removal in each PowerShell host where you installed it. If the picker stays disabled after reinstalling, run `codex profiles enable`.
 
 Read the [platform notes](docs/behavior.md) before changing settings. For issue reports, follow the [privacy checklist](SECURITY.md). [Testing and contributions](CONTRIBUTING.md) · No license has been added.

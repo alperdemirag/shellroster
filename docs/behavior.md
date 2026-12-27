@@ -53,13 +53,38 @@ With sharing **off** on macOS, `codex profiles compare` previews differences. Af
 - Try **O** and Enter or `codex profiles history` for the alternative list. Windows requires sharing first. On macOS, a one-time cross-profile resume can also be available without permanent sharing. Review its prompt carefully.
 - Close the previous writer before continuing the same conversation in another terminal. A missing listing can reflect a filter, an unreadable record or a CLI version difference. Preserve the original files.
 
+## Pause the menu or return to the original CLI
+
+Run these commands at a **shell prompt**, after leaving the Codex interface. Install the 5.5 script in the shell you use, reopen older tabs and run `codex profiles help` to check your version.
+
+| Goal | Command | Result |
+| --- | --- | --- |
+| Start the CLI directly | `codex profiles disable` | Skips automatic selection for `codex` and `codex resume`. Other profile commands still work. |
+| Show the picker again | `codex profiles enable` | Restores the saved list and order on the next launch. |
+| Keep the picker and separate the data | `codex profiles unshare` | Restores the original folders after confirmation. |
+| Return to the installed CLI | `codex profiles uninstall` | Ends sharing if needed and removes the startup entry after confirmation. Reinstall to register the menu again. |
+
+The picker setting persists across new tabs and updates on the same platform. It has no effect on a running session. While disabled, the native CLI inherits your shell’s environment, including any `CODEX_HOME` override. It may open a different account from the one you last selected. Verify the active account before continuing work. Run `codex profiles status` to check the picker and sharing separately.
+
+### Uninstall safely
+
+1. Close active Codex sessions with `/exit`. Keep your sign-ins. If you need a new history snapshot, run `codex profiles backup` and check the result.
+2. In the terminal where you installed ShellRoster, run `codex profiles uninstall`. Read the prompt. Press Enter alone to cancel or type `Y` and press Enter to continue.
+3. If profiles are linked, ShellRoster restores their original folders before removing its startup entry. Keep the original folders and backups if a check fails. Resolve the reported problem before retrying.
+4. Reopen your terminals. Check `type -a codex` in zsh or `Get-Command codex` in PowerShell. The ShellRoster function should be gone. Use `codex --version` to check that your original CLI is still available.
+
+The uninstaller preserves sign-ins, local accounts, order, conversations and backups. Imported and shared-period conversations stay in the main profile. It does not undo earlier settings copies or plugin installations, erase files from the main profile, or uninstall Codex itself.
+
+- **macOS** uses the managed line in `${ZDOTDIR:-$HOME}/.zshrc`. ShellRoster backs up the startup file before removing its line. It archives the old helper beside `~/.codex-menu.zsh`. A fresh install after removal starts with the picker enabled.
+- **Windows** uses `$PROFILE.CurrentUserCurrentHost`. If you installed the menu in multiple hosts, run uninstall in each one. They share a helper, picker preference and local profile data, so these stay on disk. A reinstall may require `codex profiles enable` if the picker was disabled. Restoring shared folders needs Python 3.11+. The older `-Mode Remove` option remains available after you turn off sharing.
+
 ## Troubleshooting and reversal
 
 Check `codex --help` for `--no-daemon`. The macOS picker and Windows shared launches require this option. The local bridge also depends on the installed CLI's app-server and remote interface. Updates to these interfaces can affect compatibility. If plugins or the terminal behave unexpectedly, test `codex profiles plain`. This skips the bridge for that launch. Existing links remain active.
 
 If setup was interrupted, keep the backups and previous profile folders. Close Codex, inspect `codex profiles status`, then run `codex profiles unshare` and review the prompt. This restores the original folder layout. Imported conversations and new shared work stay in the main profile. There is no automatic split of new data between accounts. If a link has changed unexpectedly, stop and inspect it before moving or deleting any files.
 
-The macOS loader lives in `${ZDOTDIR:-$HOME}/.zshrc`. On Windows the installer uses `$PROFILE.CurrentUserCurrentHost`. Removing the loader keeps local histories, backups and account data. Follow the [removal instructions](../README.md#maintenance) after unlinking.
+See [maintenance](../README.md#maintenance) for the upgrade and removal commands.
 
 ## Verification scope
 
