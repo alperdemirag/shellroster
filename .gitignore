@@ -1,0 +1,36 @@
+# Local Codex data and credentials
+.codex/
+.codex-*/
+.codex-menu.zsh*
+auth.json
+.credentials.json
+config.toml
+history.jsonl
+session_index.jsonl
+sessions/
+archived_sessions/
+*.sqlite*
+*.db
+*.jsonl
+*.jsonl.zst
+*.log
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.bak*
+backups/
+yedekler/
+*.zip
+
+# Generated and editor files
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
