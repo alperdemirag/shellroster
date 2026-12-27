@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 386" width="1000" height="386" role="img" aria-labelledby="title desc">
+  <title id="title">ShellRoster account picker</title>
+  <desc id="desc">Illustration with three fictional accounts and their weekly quotas. The second account is selected.</desc>
+  <rect x="1" y="1" width="998" height="384" rx="18" fill="#10161e" stroke="#303e50" stroke-width="2"/>
+  <path d="M19 2h962q17 0 17 17v39H2V19Q2 2 19 2Z" fill="#182331"/>
+  <path d="M2 58h996" stroke="#324155"/>
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, 'DejaVu Sans Mono', monospace" fill="#ebf2f7" font-size="21">
+    <g transform="translate(33 16)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.4">
+      <path d="M0 4l9 9-9 9M16 13h15" stroke="#6de5c8"/>
+      <path d="M16 4h10M16 22h10" stroke="#91a6c1"/>
+    </g>
+    <text x="80" y="37" font-weight="bold">ShellRoster</text>
+    <text x="957" y="36" font-size="17" fill="#a2b5cb" text-anchor="end">macOS  /  Windows</text>
+    <text x="38" y="100" fill="#6de5c8">$<tspan dx="15" fill="#f8fcff" font-weight="bold">codex</tspan></text>
+    <g fill="#9fb3cb" font-size="17">
+      <text x="112" y="146">Account</text>
+      <text x="516" y="146">Period</text>
+      <text x="733" y="146" text-anchor="end">Left</text>
+      <text x="792" y="146">Resets</text>
+    </g>
+    <g fill="#cedae9">
+      <text x="65" y="185" fill="#93a6be">1)</text><text x="112" y="185">personal@example.com</text><text x="516" y="185">Weekly</text>
+      <text x="733" y="185" text-anchor="end">85%</text><text x="792" y="185">14 May 09:30</text>
+    </g>
+    <rect x="25" y="201" width="950" height="46" rx="7" fill="#80ead7"/>
+    <path d="M42 218l6 6-6 6" stroke="#112f30" fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g fill="#10252e" font-weight="bold">
+      <text x="65" y="231">2)</text><text x="112" y="231">studio@example.com</text><text x="516" y="231">Weekly</text>
+      <text x="733" y="231" text-anchor="end">63%</text><text x="792" y="231">16 May 17:00</text>
+    </g>
+    <g fill="#cedae9">
+      <text x="65" y="277" fill="#93a6be">3)</text><text x="112" y="277">lab@example.com</text><text x="516" y="277">Weekly</text>
+      <text x="733" y="277" text-anchor="end">42%</text><text x="792" y="277">17 May 11:15</text>
+    </g>
+    <path d="M36 309h928" stroke="#304054"/>
+    <g font-size="18" fill="#a8bad0">
+      <text x="40" y="352"><tspan fill="#80ead7">↑ ↓</tspan> Select</text>
+      <text x="204" y="352"><tspan fill="#80ead7">Enter</tspan> Open</text>
+      <text x="387" y="352"><tspan fill="#80ead7">E</tspan> Add</text>
+      <text x="512" y="352"><tspan fill="#80ead7">S</tspan> Reorder</text>
+      <text x="687" y="352"><tspan fill="#80ead7">R</tspan> Refresh</text>
+      <text x="866" y="352"><tspan fill="#80ead7">Esc</tspan> Exit</text>
+    </g>
+  </g>
+</svg>
